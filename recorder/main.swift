@@ -216,6 +216,11 @@ final class Recorder: NSObject, SCStreamDelegate, SCStreamOutput {
             wr.add(vIn); wr.add(sIn)
             var mIn: AVAssetWriterInput?
             if micOn { let m = audioInput(channels: 1, rate: 96_000); wr.add(m); mIn = m }
+            // Write the file in pieces as it goes. Without this the index that makes a .mov
+            // playable is written only at the very end, so a recording cut short (the Mac
+            // sleeps, the recorder is killed, the power goes) is left unplayable. With it,
+            // everything up to the last few seconds stays playable whatever happens.
+            wr.movieFragmentInterval = CMTime(seconds: 5, preferredTimescale: 600)
             guard wr.startWriting() else {
                 fail("Recording could not start: \(wr.error?.localizedDescription ?? "the file could not be opened")")
             }
@@ -236,10 +241,10 @@ final class Recorder: NSObject, SCStreamDelegate, SCStreamOutput {
         }
     }
 
-    func report(_ state: String = "recording", note: String? = nil) {
+    func report(_ state: String = "recording", note: String? = nil, error: String? = nil) {
         var extra: [String: Any] = ["mic": micOn, "width": config.width, "height": config.height, "source": source]
         if let note { extra["switchError"] = note; extra["switchAt"] = Date().timeIntervalSince1970 }
-        writeState(state, extra: extra)
+        writeState(state, error: error, extra: extra)
     }
 
     /// Changes what is recorded while the recording runs. A failure keeps what was recorded before.
@@ -304,10 +309,19 @@ final class Recorder: NSObject, SCStreamDelegate, SCStreamOutput {
         if needBlack, let v = videoIn, v.isReadyForMoreMediaData, laterThanLastPicture(t), let black = blackFrame() {
             if adaptor?.append(black, withPresentationTime: t) == true { needBlack = false; lastPicture = t }
         }
+        // The file is written out in pieces only while every track keeps moving. On sound
+        // only, or while nothing on screen changes, no pictures arrive, the pieces stop being
+        // written, and a recording cut short would be unplayable. So when the picture has
+        // been still for 2 seconds, the same picture (or black) is put in again.
+        if type != .screen, lastPicture.isValid, (t - lastPicture).seconds >= 2,
+           let v = videoIn, v.isReadyForMoreMediaData,
+           let again = screenOn ? lastBuffer : blackFrame() {
+            if adaptor?.append(again, withPresentationTime: t) == true { lastPicture = t }
+        }
         switch type {
         case .screen:
             if screenOn, let picture, let v = videoIn, v.isReadyForMoreMediaData, laterThanLastPicture(t) {
-                if adaptor?.append(picture, withPresentationTime: t) == true { lastPicture = t }
+                if adaptor?.append(picture, withPresentationTime: t) == true { lastPicture = t; lastBuffer = picture }
             }
         case .audio:
             if let a = soundIn, a.isReadyForMoreMediaData { a.append(sb) }
@@ -317,9 +331,13 @@ final class Recorder: NSObject, SCStreamDelegate, SCStreamOutput {
         }
     }
     var lastPicture = CMTime.invalid
+    var lastBuffer: CVPixelBuffer?  // the picture last written, to repeat while the screen is still
     func laterThanLastPicture(_ t: CMTime) -> Bool { !lastPicture.isValid || t > lastPicture }
 
-    func stop() {
+    /// Ends the recording and finishes the file. With [because], the recording ended on
+    /// its own (the Mac slept, the capture stopped): the file is still finished properly
+    /// and the reason is reported, so the app can say what happened.
+    func stop(because: String? = nil) {
         if stopping { return }
         stopping = true
         report("stopping")
@@ -340,6 +358,10 @@ final class Recorder: NSObject, SCStreamDelegate, SCStreamOutput {
                 fail("The recording could not be finished: \(wr.error?.localizedDescription ?? "unknown error"). The file so far may still open.")
             }
             if !hadScreen { await self.keepSoundOnly() }
+            if let because {
+                self.report("error", note: nil, error: because)
+                exit(3)
+            }
             self.report("finished")
             exit(0)
         }
@@ -377,7 +399,7 @@ final class Recorder: NSObject, SCStreamDelegate, SCStreamOutput {
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         if stopping { return }
-        fail("Recording stopped: \(error.localizedDescription). The file so far may still open.")
+        stop(because: "The recording stopped by itself (\(error.localizedDescription)). Everything up to then is saved.")
     }
 }
 
@@ -482,6 +504,19 @@ usr1.setEventHandler {
 }
 usr1.resume()
 sources.append(usr1)
+
+// Closing the lid or choosing Sleep ends the recording: finish the file while there is
+// still time, instead of being cut off mid-write.
+NSWorkspace.shared.notificationCenter.addObserver(
+    forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
+) { _ in
+    recorder.stop(because: "The Mac went to sleep, so the recording ended there. Everything up to then is saved.")
+}
+// While recording, the Mac does not go to sleep just because nobody touched it.
+let awake = ProcessInfo.processInfo.beginActivity(
+    options: [.idleSystemSleepDisabled, .idleDisplaySleepDisabled],
+    reason: "Recording a meeting")
+_ = awake
 
 writeState("starting")
 var first = Choice()

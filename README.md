@@ -77,6 +77,11 @@ What a recording holds:
 - **A change the recorder cannot make** (the window was closed meanwhile) leaves the
   recording as it was and says so at the bottom of the window.
 - **The microphone** is on or off for the whole recording: it is chosen at the start.
+- **A recording that is cut short is kept.** The file is written out in pieces every few
+  seconds, so if the recorder is killed or the power goes, everything up to the last few
+  seconds still plays. When the Mac goes to sleep (the lid is closed), the recorder
+  finishes the file first and the app says "The Mac went to sleep, so the recording
+  ended there". While recording, the Mac does not fall asleep on its own from being idle.
 
 A window is recorded as the part of the screen where it sits when you press Start or
 Switch, with all of the Mac's sound. (Recording the window by itself captured only that app's

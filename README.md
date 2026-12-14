@@ -14,6 +14,7 @@ other file Claude reads.
 |---|---|
 | Recordings it looks for | `~/Movies` (OBS) and `~/Desktop` (Mac screen recordings), top level only |
 | Extra recording folders | one path per line in `~/Documents/Meetings/recording-folders.txt` |
+| Tell another tool when notes are written | an executable script `~/Documents/Meetings/after-notes`; it gets the meeting's folder as its one argument |
 | Notes, one folder per meeting | `~/Documents/Meetings/<date>-<time>-<title>/` |
 | Names and terms to spell right | `~/Documents/Meetings/vocabulary.txt` |
 | Speech model (3 GB) | `models/ggml-large-v3.bin` (not in git) |

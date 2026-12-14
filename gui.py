@@ -448,6 +448,24 @@ def run_notes(j):
         return bool(d and (d / "notes.md").exists()
                     and (d / "notes.md").stat().st_mtime >= j["started"] - 1)
     finish(j, p.returncode, lines, wrote)
+    if j["state"] == "done":
+        after_notes(m.meeting_for(Path(j["path"])))
+
+
+def after_notes(folder, hook=None):
+    """Runs the optional `after-notes` script with the meeting folder, so other tools can pick the notes up.
+
+    The script is `after-notes` in the meetings folder. It runs only if it exists and is executable. A
+    failure or a slow script (30 seconds) is ignored: the notes are already written."""
+    hook = Path(hook or m.MEETINGS / "after-notes")
+    if not folder or not hook.is_file() or not os.access(hook, os.X_OK):
+        return False
+    try:
+        subprocess.run([str(hook), str(folder)], env=ENV, cwd=str(folder), timeout=30,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return True
 
 
 def finish(j, code, lines, check):

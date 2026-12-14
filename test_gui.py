@@ -97,5 +97,38 @@ class Recording(unittest.TestCase):
         self.assertEqual(gui.recording()["label"], "Sound only")
 
 
+class AfterNotes(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name)
+        self.folder = self.d / "2026-01-01-0900-a-meeting"
+        self.folder.mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def script(self, body, mode=0o755):
+        hook = self.d / "after-notes"
+        hook.write_text("#!/bin/sh\n" + body + "\n")
+        hook.chmod(mode)
+        return hook
+
+    def test_the_script_gets_the_meeting_folder(self):
+        hook = self.script('echo "$1" > "$(dirname "$0")/seen"')
+        self.assertTrue(gui.after_notes(self.folder, hook))
+        self.assertEqual((self.d / "seen").read_text().strip(), str(self.folder))
+
+    def test_no_script_is_fine(self):
+        self.assertFalse(gui.after_notes(self.folder, self.d / "after-notes"))
+
+    def test_a_script_that_is_not_executable_is_left_alone(self):
+        hook = self.script('echo ran > "$(dirname "$0")/seen"', 0o644)
+        self.assertFalse(gui.after_notes(self.folder, hook))
+        self.assertFalse((self.d / "seen").exists())
+
+    def test_a_failing_script_does_not_raise(self):
+        self.assertTrue(gui.after_notes(self.folder, self.script("exit 3")))
+
+
 if __name__ == "__main__":
     unittest.main()
